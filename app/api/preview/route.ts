@@ -43,9 +43,17 @@ export async function POST(req:Request){
       let data:any;
       try{data=JSON.parse(raw)}catch{throw new Error("Google Gemini returned an unexpected response ("+response.status+"). "+raw.slice(0,180))}
       if(!response.ok) throw new Error(data.error?.message||data.message||"Google Gemini request failed ("+response.status+").");
-      const generated=data.output_image?.data;
-      if(typeof generated==="string"&&generated.length) images.push("data:"+(data.output_image.mime_type||"image/jpeg")+";base64,"+generated);
-      if(!generated) throw new Error("Gemini did not return an image. "+JSON.stringify(data).slice(0,240));
+      // Gemini may expose the image through output_image or inside steps[].content[].
+      const imageParts:any[]=[];
+      if(data.output_image?.data) imageParts.push(data.output_image);
+      for(const step of (data.steps||[])){
+        for(const part of (step.content||[])){
+          if(part.type==="image"&&part.data) imageParts.push(part);
+        }
+      }
+      const generated=imageParts.find((part:any)=>typeof part.data==="string"&&part.data.length);
+      if(generated) images.push("data:"+(generated.mime_type||"image/png")+";base64,"+generated.data);
+      if(!generated) throw new Error("Gemini completed the request but did not include an image in its response. Response fields: "+Object.keys(data).join(", ")+". Please try again.");
     }
     if(!images.length) throw new Error("Gemini did not return any images. Please try again.");
     return NextResponse.json({images});
